@@ -92,9 +92,9 @@ cd kinto-rs
 ./install.sh
 ```
 
-脚本会检测架构，安装二进制至 `/usr/local/bin/kinto-rs`，部署 `99-kinto-rs.rules`（`/etc/udev/rules.d/`）、`kinto-rs.conf`（`/etc/modules-load.d/`）、`kinto-rs.service`（`systemd --user`）、桌面快捷方式与 hicolor PNG 图标，加载 `uinput` 模块并将当前用户加入 `input` 用户组。（传入 `--user` 可免 `sudo` 安装到 `~/.local/bin`。）
+`install.sh` 与 `uninstall.sh` 均为严格 POSIX `sh` 脚本（同时支持 systemd 与 Alpine、Void、OpenRC 等非 systemd 发行版，无需 `bash`/`jq`/`python3`）。脚本会检测架构，安装二进制至 `/usr/local/bin/kinto-rs`，部署 `70-kinto-rs.rules`（`/etc/udev/rules.d/`，通过 `TAG+="uaccess"` 提供即时本地会话访问并保留 `GROUP="input"` 回退，同时自动清理旧版 `99-kinto-rs.rules`）、`kinto-rs.conf`（`/etc/modules-load.d/`）、`kinto-rs.service`（`systemd --user`）、桌面快捷方式与 hicolor PNG 图标，加载 `uinput` 模块并通过 `usermod` 或 BusyBox `addgroup` 将当前用户加入 `input` 用户组。在无 `systemd --user` 的系统上会自动部署 `~/.config/autostart/kinto-rs.desktop` 并提示手动后台启动命令。（传入 `--user` 可免 `sudo`/`doas` 安装到 `~/.local/bin`。）
 
-> 如果脚本刚将您的账户加入 `input` 组，请**注销并重新登录**（或重启）以使权限生效。
+> 在 `systemd-logind` 发行版上，`TAG+="uaccess"` 会立即授权，无需强制注销。在非 systemd 发行版上（或脚本刚将账户加入 `input` 组作为回退时），请**注销并重新登录**（或重启）后再启动。
 
 ### 方式 2 — Debian / Ubuntu / Mint / Pop!_OS（`.deb`）
 
@@ -143,10 +143,13 @@ ignore_external_injected = false
 switcher_idle_timeout_ms = 4000
 bypass_fullscreen = true
 on_remote_session = "keep"   # "keep" | "apple" | "passthrough"
+tray_theme = "auto"          # "auto" | "dark" | "light" | "native"（仅 Windows；Linux 静默忽略）
 
 [mouse]
 enable_mouse_hook = false    # 默认关闭，零 CPU/线程开销
 ```
+
+> **Windows 托盘菜单主题（`general.tray_theme`）**：使用 Direct2D 软件绘制弹出菜单（`"auto"` 跟随系统浅色/深色主题、`"dark"`、`"light"` 或 `"native"`），支持高对比度模式并在需要时自动回退到原生 `TrackPopupMenuEx`。在 Linux 上会静默忽略。
 
 ### 默认全局热键
 
@@ -159,7 +162,7 @@ enable_mouse_hook = false    # 默认关闭，零 CPU/线程开销
 ### 热切换语言
 
 随时在 **English**、**Tiếng Việt**、**简体中文** 之间切换：
-- 托盘菜单：**Language / 语言 / Ngôn ngữ**
+- 托盘菜单：**语言 (ZH)**（随当前语言显示为 **Language (EN)** / **Ngôn ngữ (VI)**）
 - 命令行：`kinto-rs --lang zh-cn`（或 `en`、`vi`）
 - 编辑 `config.toml` 中的 `general.language`
 

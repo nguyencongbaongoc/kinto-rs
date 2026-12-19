@@ -63,6 +63,33 @@ fn unregister_grabbed_fd(fd: i32) {
 
 /// Lock-free, allocation-free emergency cleanup safe to invoke from panic hooks.
 pub fn emergency_ungrab_all() {
+    const EV_SYN: u16 = 0;
+    const EV_KEY: u16 = 1;
+    const SYN_REPORT: u16 = 0;
+
+    // Best-effort release of all virtual modifier keys before ungrabbing physical keyboards.
+    let ufd = UINPUT_FD.load(Ordering::SeqCst);
+    if ufd >= 0 {
+        // SAFETY: libc::input_event is POD across glibc and musl (avoids touching time_t/timeval directly).
+        let mut events: [libc::input_event; MOD_KEYS.len() + 1] = unsafe { std::mem::zeroed() };
+        for (i, mod_key) in MOD_KEYS.iter().enumerate() {
+            events[i].type_ = EV_KEY;
+            events[i].code = mod_key.code();
+            events[i].value = 0;
+        }
+        events[MOD_KEYS.len()].type_ = EV_SYN;
+        events[MOD_KEYS.len()].code = SYN_REPORT;
+        events[MOD_KEYS.len()].value = 0;
+        // SAFETY: contiguous initialized input_event buffer; best-effort write to uinput fd.
+        let _ = unsafe {
+            libc::write(
+                ufd,
+                events.as_ptr().cast::<libc::c_void>(),
+                std::mem::size_of_val(&events),
+            )
+        };
+    }
+
     for slot in &GRABBED_FDS {
         let fd = slot.swap(-1, Ordering::SeqCst);
         if fd >= 0 {
@@ -113,7 +140,7 @@ fn build_virtual_keyboard() -> Result<VirtualDevice, String> {
     VirtualDeviceBuilder::new()
         .map_err(|e| {
             format!(
-                "failed to open /dev/uinput ({e}). Ensure uinput module is loaded and user belongs to 'input' group (run packaging/linux/install.sh)."
+                "failed to open /dev/uinput ({e}). Try: (1) `sudo modprobe uinput`, (2) run `packaging/linux/install.sh` to install udev rules and add your user to the 'input' group, and (3) log out and back in if you were newly added to the 'input' group."
             )
         })?
         .name(VIRTUAL_DEVICE_NAME)

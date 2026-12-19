@@ -96,6 +96,7 @@ pub struct Strings {
     pub status_active: &'static str,
     pub status_paused: &'static str,
     pub status_bypass: &'static str,
+    pub status_no_active_app: &'static str,
     pub rdp_badge: &'static str,
     pub tooltip_paused: &'static str,
     pub tooltip_bypass: &'static str,
@@ -107,15 +108,12 @@ pub struct Strings {
     pub menu_profile_apple: &'static str,
     pub menu_profile_chromebook: &'static str,
     pub menu_language: &'static str,
-    pub menu_add_terminal_prefix: &'static str,
-    pub menu_add_terminal_suffix: &'static str,
-    pub menu_add_bypass_prefix: &'static str,
-    pub menu_add_bypass_suffix: &'static str,
-    pub menu_remove_override_prefix: &'static str,
-    pub menu_remove_override_suffix: &'static str,
-    pub menu_add_terminal_disabled: &'static str,
-    pub menu_add_bypass_disabled: &'static str,
-    pub menu_remove_override_disabled: &'static str,
+    pub menu_current_app_prefix: &'static str,
+    pub menu_current_app_suffix: &'static str,
+    pub menu_current_app_none: &'static str,
+    pub menu_add_to_terminals: &'static str,
+    pub menu_add_to_bypass: &'static str,
+    pub menu_remove_override: &'static str,
     pub menu_open_config: &'static str,
     pub menu_reload_config: &'static str,
     pub menu_open_log: &'static str,
@@ -147,26 +145,49 @@ pub struct Strings {
     pub cli_run_help_hint: &'static str,
 }
 
+/// Separated menu label and optional shortcut string (never embeds `\t` or `\n`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MenuEntry {
+    pub label: &'static str,
+    pub shortcut: Option<String>,
+}
+
+impl MenuEntry {
+    pub fn new(label: &'static str, shortcut: Option<String>) -> Self {
+        Self { label, shortcut }
+    }
+
+    /// Formats for native Win32 `TrackPopupMenuEx` (`"{label}\t{shortcut}"`).
+    pub fn format_win32_tab(&self) -> String {
+        match &self.shortcut {
+            Some(sc) if !sc.is_empty() => format!("{}\t{sc}", self.label),
+            _ => self.label.to_string(),
+        }
+    }
+
+    /// Formats for Linux `ksni` / DBusMenu (`"{label} ({shortcut})"`).
+    pub fn format_paren(&self) -> String {
+        match &self.shortcut {
+            Some(sc) if !sc.is_empty() => format!("{} ({sc})", self.label),
+            _ => self.label.to_string(),
+        }
+    }
+}
+
 impl Strings {
-    pub fn format_add_terminal(&self, app: &str) -> String {
+    pub fn format_current_app(&self, app: &str) -> String {
         format!(
             "{}{app}{}",
-            self.menu_add_terminal_prefix, self.menu_add_terminal_suffix
+            self.menu_current_app_prefix, self.menu_current_app_suffix
         )
     }
 
-    pub fn format_add_bypass(&self, app: &str) -> String {
-        format!(
-            "{}{app}{}",
-            self.menu_add_bypass_prefix, self.menu_add_bypass_suffix
-        )
+    pub fn toggle_entry(&self, shortcut: String) -> MenuEntry {
+        MenuEntry::new(self.menu_toggle, Some(shortcut))
     }
 
-    pub fn format_remove_override(&self, app: &str) -> String {
-        format!(
-            "{}{app}{}",
-            self.menu_remove_override_prefix, self.menu_remove_override_suffix
-        )
+    pub fn unstick_entry(&self, shortcut: String) -> MenuEntry {
+        MenuEntry::new(self.menu_unstick, Some(shortcut))
     }
 }
 
@@ -174,31 +195,29 @@ pub const EN_STRINGS: Strings = Strings {
     status_active: "Active",
     status_paused: "Paused",
     status_bypass: "Bypass",
+    status_no_active_app: "No Active App",
     rdp_badge: "[RDP]",
     tooltip_paused: "Paused",
     tooltip_bypass: "Bypass",
 
-    menu_toggle: "Enable / Pause kinto-rs",
+    menu_toggle: "Enabled",
     menu_unstick: "Release Stuck Modifiers",
     menu_physical_keyboard: "Physical Keyboard",
     menu_profile_windows: "Windows",
     menu_profile_apple: "Apple / Mac",
     menu_profile_chromebook: "Chromebook",
-    menu_language: "Language / 语言 / Ngôn ngữ",
-    menu_add_terminal_prefix: "Add ",
-    menu_add_terminal_suffix: " to Terminals",
-    menu_add_bypass_prefix: "Add ",
-    menu_add_bypass_suffix: " to Bypass",
-    menu_remove_override_prefix: "Remove override (",
-    menu_remove_override_suffix: ")",
-    menu_add_terminal_disabled: "Add app to Terminals",
-    menu_add_bypass_disabled: "Add app to Bypass",
-    menu_remove_override_disabled: "Remove app override",
-    menu_open_config: "Open config.toml",
+    menu_language: "Language (EN)",
+    menu_current_app_prefix: "Current App (",
+    menu_current_app_suffix: ")",
+    menu_current_app_none: "Current App (None)",
+    menu_add_to_terminals: "Add to Terminals",
+    menu_add_to_bypass: "Add to Bypass",
+    menu_remove_override: "Remove Override",
+    menu_open_config: "Open Config File",
     menu_reload_config: "Reload Config",
     menu_open_log: "Open Log File",
     menu_autostart: "Start at Login",
-    menu_about: "Version & Config Path",
+    menu_about: "About & Config Path",
     menu_exit: "Exit",
 
     about_title: "About kinto-rs",
@@ -254,31 +273,29 @@ pub const VI_STRINGS: Strings = Strings {
     status_active: "Đang bật",
     status_paused: "Tạm dừng",
     status_bypass: "Bỏ qua",
+    status_no_active_app: "Chưa có ứng dụng",
     rdp_badge: "[RDP]",
     tooltip_paused: "Tạm dừng",
     tooltip_bypass: "Bỏ qua",
 
-    menu_toggle: "Bật / Tạm dừng kinto-rs",
-    menu_unstick: "Nhả kẹt phím modifier",
+    menu_toggle: "Đang bật",
+    menu_unstick: "Nhả phím kẹt",
     menu_physical_keyboard: "Bàn phím vật lý",
     menu_profile_windows: "Windows",
     menu_profile_apple: "Apple / Mac",
     menu_profile_chromebook: "Chromebook",
-    menu_language: "Language / 语言 / Ngôn ngữ",
-    menu_add_terminal_prefix: "Thêm ",
-    menu_add_terminal_suffix: " vào Terminals",
-    menu_add_bypass_prefix: "Thêm ",
-    menu_add_bypass_suffix: " vào Bypass",
-    menu_remove_override_prefix: "Xóa override riêng (",
-    menu_remove_override_suffix: ")",
-    menu_add_terminal_disabled: "Thêm ứng dụng vào Terminals",
-    menu_add_bypass_disabled: "Thêm ứng dụng vào Bypass",
-    menu_remove_override_disabled: "Xóa override riêng",
-    menu_open_config: "Mở config.toml",
-    menu_reload_config: "Tải lại cấu hình (Reload)",
-    menu_open_log: "Mở file log",
+    menu_language: "Ngôn ngữ (VI)",
+    menu_current_app_prefix: "Ứng dụng hiện tại (",
+    menu_current_app_suffix: ")",
+    menu_current_app_none: "Ứng dụng hiện tại (Trống)",
+    menu_add_to_terminals: "Thêm vào Terminals",
+    menu_add_to_bypass: "Thêm vào Bypass",
+    menu_remove_override: "Xóa ghi đè riêng",
+    menu_open_config: "Mở tệp cấu hình",
+    menu_reload_config: "Tải lại cấu hình",
+    menu_open_log: "Mở tệp nhật ký",
     menu_autostart: "Khởi động cùng hệ thống",
-    menu_about: "Phiên bản & đường dẫn cấu hình",
+    menu_about: "Thông tin & đường dẫn",
     menu_exit: "Thoát",
 
     about_title: "Thông tin kinto-rs",
@@ -334,31 +351,29 @@ pub const ZH_CN_STRINGS: Strings = Strings {
     status_active: "运行中",
     status_paused: "已暂停",
     status_bypass: "已绕过",
+    status_no_active_app: "无活动应用",
     rdp_badge: "[RDP]",
     tooltip_paused: "已暂停",
     tooltip_bypass: "已绕过",
 
-    menu_toggle: "启用 / 暂停 kinto-rs",
+    menu_toggle: "已启用",
     menu_unstick: "释放卡住的修饰键",
-    menu_physical_keyboard: "物理键盘布局",
+    menu_physical_keyboard: "物理键盘",
     menu_profile_windows: "Windows",
     menu_profile_apple: "Apple / Mac",
     menu_profile_chromebook: "Chromebook",
-    menu_language: "Language / 语言 / Ngôn ngữ",
-    menu_add_terminal_prefix: "将 ",
-    menu_add_terminal_suffix: " 添加到终端列表",
-    menu_add_bypass_prefix: "将 ",
-    menu_add_bypass_suffix: " 添加到绕过列表",
-    menu_remove_override_prefix: "移除应用覆盖 (",
-    menu_remove_override_suffix: ")",
-    menu_add_terminal_disabled: "将应用添加到终端列表",
-    menu_add_bypass_disabled: "将应用添加到绕过列表",
-    menu_remove_override_disabled: "移除应用覆盖",
-    menu_open_config: "打开 config.toml",
+    menu_language: "语言 (ZH)",
+    menu_current_app_prefix: "当前应用 (",
+    menu_current_app_suffix: ")",
+    menu_current_app_none: "当前应用 (无)",
+    menu_add_to_terminals: "添加到终端列表",
+    menu_add_to_bypass: "添加到绕过列表",
+    menu_remove_override: "移除应用覆盖",
+    menu_open_config: "打开配置文件",
     menu_reload_config: "重新加载配置",
     menu_open_log: "打开日志文件",
     menu_autostart: "开机自启动",
-    menu_about: "版本与配置路径",
+    menu_about: "关于与配置路径",
     menu_exit: "退出",
 
     about_title: "关于 kinto-rs",

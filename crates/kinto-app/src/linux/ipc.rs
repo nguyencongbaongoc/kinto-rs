@@ -1,17 +1,44 @@
 //! Linux Unix Domain Socket IPC server/client and flock-based single-instance guard.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 pub type IpcHandler = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
+
+fn verify_private_dir(path: &Path, uid: u32) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() || meta.uid() != uid {
+        return false;
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).is_ok()
+}
+
+fn ensure_private_dir(path: &Path, uid: u32) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(_) => verify_private_dir(path, uid),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let create_res = DirBuilder::new().mode(0o700).create(path);
+            match create_res {
+                Ok(()) => verify_private_dir(path, uid),
+                Err(ce) if ce.kind() == std::io::ErrorKind::AlreadyExists => {
+                    verify_private_dir(path, uid)
+                }
+                Err(_) => false,
+            }
+        }
+        Err(_) => false,
+    }
+}
 
 fn runtime_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR") {
@@ -21,9 +48,17 @@ fn runtime_dir() -> PathBuf {
     }
     let uid = unsafe { libc::getuid() };
     let fallback = PathBuf::from(format!("/tmp/kinto-rs-{uid}"));
-    let _ = fs::create_dir_all(&fallback);
-    let _ = fs::set_permissions(&fallback, fs::Permissions::from_mode(0o700));
-    fallback
+    if ensure_private_dir(&fallback, uid) {
+        return fallback;
+    }
+
+    eprintln!(
+        "[kinto-rs] [WARN] Unsafe fallback runtime dir '{}' (symlink, non-directory, or wrong owner); falling back to per-PID directory",
+        fallback.display()
+    );
+    let pid_fallback = PathBuf::from(format!("/tmp/kinto-rs-{uid}-{}", std::process::id()));
+    let _ = ensure_private_dir(&pid_fallback, uid);
+    pid_fallback
 }
 
 pub fn socket_path() -> PathBuf {

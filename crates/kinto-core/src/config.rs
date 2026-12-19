@@ -13,7 +13,7 @@ use crate::i18n::Locale;
 use crate::matcher::{parse_logical_hotkey, CompiledMatcher, CustomRuleSpec, KeyStep, RuleAction};
 use crate::types::{
     parse_vk_name, vk, AppCategory, AppHint, FeatureFlags, HotkeySpec, KeyboardProfile, MouseConfig,
-    RemoteSessionMode, VkCode,
+    RemoteSessionMode, TrayTheme, VkCode,
 };
 
 /// Configuration parsing or validation error with optional 1-based line/column.
@@ -165,6 +165,7 @@ pub struct CompiledHotkeys {
 pub struct CompiledConfig {
     pub language: Locale,
     pub language_warning: Option<String>,
+    pub tray_theme: TrayTheme,
     pub default_profile: KeyboardProfile,
     pub enabled: bool,
     pub ignore_external_injected: bool,
@@ -292,11 +293,24 @@ impl CompiledConfig {
             None
         };
 
+        let tray_theme = TrayTheme::from_str(&raw.general.tray_theme).map_err(|message| {
+            let (line, column) = find_key_line_col(input, "tray_theme")
+                .map(|(l, c)| (Some(l), Some(c)))
+                .unwrap_or((None, None));
+            ConfigError {
+                line,
+                column,
+                field: Some("general.tray_theme".to_string()),
+                message,
+            }
+        })?;
+
         let matcher = CompiledMatcher::compile(&raw.features, launcher_target, &custom_specs);
 
         Ok(Self {
             language,
             language_warning,
+            tray_theme,
             default_profile: raw.general.profile,
             enabled: raw.general.enabled,
             ignore_external_injected: raw.general.ignore_external_injected,
@@ -596,6 +610,22 @@ fn offset_to_line_col(input: &str, offset: usize) -> (usize, usize) {
     (line, col)
 }
 
+fn find_key_line_col(input: &str, key: &str) -> Option<(usize, usize)> {
+    for (idx, line) in input.lines().enumerate() {
+        let trimmed_start = line.trim_start();
+        if trimmed_start.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = trimmed_start.strip_prefix(key) {
+            if rest.trim_start().starts_with('=') {
+                let col = line.len().saturating_sub(trimmed_start.len()) + 1;
+                return Some((idx + 1, col));
+            }
+        }
+    }
+    None
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 struct RawConfig {
@@ -611,6 +641,7 @@ struct RawConfig {
 #[serde(default)]
 struct RawGeneral {
     language: String,
+    tray_theme: String,
     profile: KeyboardProfile,
     enabled: bool,
     ignore_external_injected: bool,
@@ -625,6 +656,7 @@ impl Default for RawGeneral {
     fn default() -> Self {
         Self {
             language: "en".to_string(),
+            tray_theme: "auto".to_string(),
             profile: KeyboardProfile::Windows,
             enabled: true,
             ignore_external_injected: false,

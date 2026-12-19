@@ -1,5 +1,5 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/bin/sh
+set -eu
 
 # Build a Debian/Ubuntu/Mint/Pop!_OS .deb package for kinto-rs.
 # Usage: ./packaging/linux/build-deb.sh <path-to-binary> <version> [arch] [out-dir]
@@ -8,7 +8,7 @@ VERSION="${2:?missing version}"
 ARCH="${3:-amd64}"
 OUT_DIR="${4:-.}"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PKG_NAME="kinto-rs_${VERSION}_${ARCH}"
 STAGE="$(mktemp -d)"
@@ -24,7 +24,7 @@ mkdir -p \
   "$STAGE/usr/share/doc/kinto-rs"
 
 install -m 0755 "$BIN_PATH" "$STAGE/usr/local/bin/kinto-rs"
-install -m 0644 "$SCRIPT_DIR/99-kinto-rs.rules" "$STAGE/etc/udev/rules.d/99-kinto-rs.rules"
+install -m 0644 "$SCRIPT_DIR/70-kinto-rs.rules" "$STAGE/etc/udev/rules.d/70-kinto-rs.rules"
 install -m 0644 "$SCRIPT_DIR/kinto-rs.conf" "$STAGE/etc/modules-load.d/kinto-rs.conf"
 install -m 0644 "$SCRIPT_DIR/kinto-rs.service" "$STAGE/usr/lib/systemd/user/kinto-rs.service"
 install -m 0644 "$SCRIPT_DIR/kinto-rs.desktop" "$STAGE/usr/share/applications/kinto-rs.desktop"
@@ -57,17 +57,20 @@ EOF
 cat > "$STAGE/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
+rm -f /etc/udev/rules.d/99-kinto-rs.rules
 if command -v modprobe >/dev/null 2>&1; then
   modprobe uinput || true
 fi
 if command -v udevadm >/dev/null 2>&1; then
   udevadm control --reload-rules || true
   udevadm trigger --subsystem-match=misc --sysname-match=uinput || true
+  udevadm trigger --subsystem-match=input || true
 fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
 fi
-echo "kinto-rs installed. Ensure your user is in the 'input' group:"
+echo "kinto-rs installed. uaccess udev rules grant immediate access on systemd-logind systems."
+echo "On non-systemd distros (or as fallback), ensure your user is in the 'input' group:"
 echo "  sudo usermod -aG input \$USER  (then log out and back in)"
 echo "Then start as your user (never root):"
 echo "  systemctl --user enable --now kinto-rs.service"
@@ -77,8 +80,11 @@ chmod 0755 "$STAGE/DEBIAN/postinst"
 cat > "$STAGE/DEBIAN/prerm" <<'EOF'
 #!/bin/sh
 set -e
-if [ "$1" = "remove" ] && command -v systemctl >/dev/null 2>&1; then
-  systemctl --global disable kinto-rs.service >/dev/null 2>&1 || true
+if [ "$1" = "remove" ]; then
+  rm -f /etc/udev/rules.d/99-kinto-rs.rules
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --global disable kinto-rs.service >/dev/null 2>&1 || true
+  fi
 fi
 EOF
 chmod 0755 "$STAGE/DEBIAN/prerm"

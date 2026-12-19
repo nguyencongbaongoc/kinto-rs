@@ -297,88 +297,127 @@ fn run_sway_monitor(sock_path: &str, runtime: &Arc<AppRuntime>, stop_flag: &Atom
     }
 }
 
+fn sleep_interruptible(stop_flag: &AtomicBool, total_ms: u64) {
+    let mut elapsed = 0u64;
+    while elapsed < total_ms && !stop_flag.load(Ordering::Acquire) {
+        let step = (total_ms - elapsed).min(200);
+        thread::sleep(Duration::from_millis(step));
+        elapsed += step;
+    }
+}
+
 fn run_x11_monitor(runtime: &Arc<AppRuntime>, stop_flag: &AtomicBool) {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{
         AtomEnum, ChangeWindowAttributesAux, ConnectionExt, EventMask, Window,
     };
 
-    let Ok((conn, screen_num)) = x11rb::connect(None) else {
-        logging::warn("Failed to connect to X11 display; falling back safely to GUI category");
-        return;
-    };
-    let root = conn.setup().roots[screen_num].root;
-
-    let Ok(net_active_cookie) = conn.intern_atom(false, b"_NET_ACTIVE_WINDOW") else {
-        return;
-    };
-    let Ok(net_wm_state_cookie) = conn.intern_atom(false, b"_NET_WM_STATE") else {
-        return;
-    };
-    let Ok(net_fs_cookie) = conn.intern_atom(false, b"_NET_WM_STATE_FULLSCREEN") else {
-        return;
-    };
-    let (Ok(net_active_r), Ok(net_wm_state_r), Ok(net_fs_r)) = (
-        net_active_cookie.reply(),
-        net_wm_state_cookie.reply(),
-        net_fs_cookie.reply(),
-    ) else {
-        return;
-    };
-    let net_active = net_active_r.atom;
-    let net_wm_state = net_wm_state_r.atom;
-    let net_fs = net_fs_r.atom;
-
-    let _ = conn.change_window_attributes(
-        root,
-        &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
-    );
-    let _ = conn.flush();
-
-    let query_active = |conn: &x11rb::rust_connection::RustConnection| {
-        let win: Window = conn
-            .get_property(false, root, net_active, AtomEnum::WINDOW, 0, 1)
-            .ok()
-            .and_then(|c| c.reply().ok())
-            .and_then(|r| r.value32().and_then(|mut it| it.next()))
-            .unwrap_or(0);
-        if win == 0 {
-            return;
-        }
-        let wm_class = conn
-            .get_property(false, win, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 64)
-            .ok()
-            .and_then(|c| c.reply().ok())
-            .map(|r| {
-                let parts: Vec<&str> = r
-                    .value
-                    .split(|&b| b == 0)
-                    .filter(|s| !s.is_empty())
-                    .filter_map(|s| std::str::from_utf8(s).ok())
-                    .collect();
-                parts.last().copied().unwrap_or("").to_string()
-            })
-            .unwrap_or_default();
-        let is_fs = conn
-            .get_property(false, win, net_wm_state, AtomEnum::ATOM, 0, 16)
-            .ok()
-            .and_then(|c| c.reply().ok())
-            .and_then(|r| r.value32().map(|mut it| it.any(|a| a == net_fs)))
-            .unwrap_or(false);
-        apply_active_app(runtime, &wm_class, is_fs);
-    };
-
-    query_active(&conn);
+    let mut warned_outage = false;
 
     while !stop_flag.load(Ordering::Acquire) {
-        match conn.poll_for_event() {
-            Ok(Some(_)) => {
-                query_active(&conn);
+        let Ok((conn, screen_num)) = x11rb::connect(None) else {
+            if !warned_outage {
+                logging::warn(
+                    "Failed to connect to X11 display; falling back safely to GUI category and retrying",
+                );
+                warned_outage = true;
             }
-            Ok(None) => {
-                thread::sleep(Duration::from_millis(200));
+            sleep_interruptible(stop_flag, 1000);
+            continue;
+        };
+
+        let root = conn.setup().roots[screen_num].root;
+        let (Ok(net_active_cookie), Ok(net_wm_state_cookie), Ok(net_fs_cookie)) = (
+            conn.intern_atom(false, b"_NET_ACTIVE_WINDOW"),
+            conn.intern_atom(false, b"_NET_WM_STATE"),
+            conn.intern_atom(false, b"_NET_WM_STATE_FULLSCREEN"),
+        ) else {
+            if !warned_outage {
+                logging::warn("X11 atom request failed; retrying connection");
+                warned_outage = true;
             }
-            Err(_) => break,
+            sleep_interruptible(stop_flag, 1000);
+            continue;
+        };
+        let (Ok(net_active_r), Ok(net_wm_state_r), Ok(net_fs_r)) = (
+            net_active_cookie.reply(),
+            net_wm_state_cookie.reply(),
+            net_fs_cookie.reply(),
+        ) else {
+            if !warned_outage {
+                logging::warn("X11 atom reply failed; retrying connection");
+                warned_outage = true;
+            }
+            sleep_interruptible(stop_flag, 1000);
+            continue;
+        };
+        let net_active = net_active_r.atom;
+        let net_wm_state = net_wm_state_r.atom;
+        let net_fs = net_fs_r.atom;
+
+        let _ = conn.change_window_attributes(
+            root,
+            &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+        );
+        let _ = conn.flush();
+
+        if warned_outage {
+            logging::info("X11 active window monitor reconnected");
+            warned_outage = false;
+        }
+
+        let query_active = |conn: &x11rb::rust_connection::RustConnection| {
+            let win: Window = conn
+                .get_property(false, root, net_active, AtomEnum::WINDOW, 0, 1)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .and_then(|r| r.value32().and_then(|mut it| it.next()))
+                .unwrap_or(0);
+            if win == 0 {
+                return;
+            }
+            let wm_class = conn
+                .get_property(false, win, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 64)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .map(|r| {
+                    let parts: Vec<&str> = r
+                        .value
+                        .split(|&b| b == 0)
+                        .filter(|s| !s.is_empty())
+                        .filter_map(|s| std::str::from_utf8(s).ok())
+                        .collect();
+                    parts.last().copied().unwrap_or("").to_string()
+                })
+                .unwrap_or_default();
+            let is_fs = conn
+                .get_property(false, win, net_wm_state, AtomEnum::ATOM, 0, 16)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .and_then(|r| r.value32().map(|mut it| it.any(|a| a == net_fs)))
+                .unwrap_or(false);
+            apply_active_app(runtime, &wm_class, is_fs);
+        };
+
+        query_active(&conn);
+
+        while !stop_flag.load(Ordering::Acquire) {
+            match conn.poll_for_event() {
+                Ok(Some(_)) => {
+                    query_active(&conn);
+                }
+                Ok(None) => {
+                    thread::sleep(Duration::from_millis(200));
+                }
+                Err(_) => {
+                    if !warned_outage {
+                        logging::warn("X11 connection error while polling events; retrying");
+                        warned_outage = true;
+                    }
+                    sleep_interruptible(stop_flag, 1000);
+                    break;
+                }
+            }
         }
     }
 }

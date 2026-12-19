@@ -1,0 +1,5 @@
+# Priority 70 runs before systemd-logind's 73-seat-late.rules so TAG+="uaccess"
+# grants immediate local-session access without root or mandatory relogin.
+# GROUP="input" provides fallback access on non-systemd distros (Alpine/Void/OpenRC).
+KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", GROUP="input", TAG+="uaccess", OPTIONS+="static_node=uinput"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", MODE="0660", GROUP="input", TAG+="uaccess"

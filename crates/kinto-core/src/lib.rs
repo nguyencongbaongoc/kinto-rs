@@ -715,9 +715,10 @@ description = "Override Cmd+Q"
             assert!(!s.menu_toggle.is_empty());
             assert!(!s.menu_language.is_empty());
             assert!(!s.cli_help_body.is_empty());
-            assert!(s.format_add_terminal("wt.exe").contains("wt.exe"));
-            assert!(s.format_add_bypass("game.exe").contains("game.exe"));
-            assert!(s.format_remove_override("app.exe").contains("app.exe"));
+            assert!(s.format_current_app("wt.exe").contains("wt.exe"));
+            assert!(!s.menu_add_to_terminals.is_empty());
+            assert!(!s.menu_add_to_bypass.is_empty());
+            assert!(!s.menu_remove_override.is_empty());
         }
 
         let cfg = CompiledConfig::from_toml_str("[general]\nlanguage = \"unknown-lang\"\n").unwrap();
@@ -763,5 +764,83 @@ description = "Override Cmd+Q"
         perms.set_readonly(false);
         std::fs::set_permissions(&cfg_file, perms).unwrap();
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_15_i18n_menu_strings_have_no_tabs_or_newlines() {
+        for locale in Locale::ALL {
+            let s = locale.strings();
+            let fields = [
+                s.status_active,
+                s.status_paused,
+                s.status_bypass,
+                s.status_no_active_app,
+                s.rdp_badge,
+                s.tooltip_paused,
+                s.tooltip_bypass,
+                s.menu_toggle,
+                s.menu_unstick,
+                s.menu_physical_keyboard,
+                s.menu_profile_windows,
+                s.menu_profile_apple,
+                s.menu_profile_chromebook,
+                s.menu_language,
+                s.menu_current_app_prefix,
+                s.menu_current_app_suffix,
+                s.menu_current_app_none,
+                s.menu_add_to_terminals,
+                s.menu_add_to_bypass,
+                s.menu_remove_override,
+                s.menu_open_config,
+                s.menu_reload_config,
+                s.menu_open_log,
+                s.menu_autostart,
+                s.menu_about,
+                s.menu_exit,
+            ];
+            for field in fields {
+                assert!(
+                    !field.contains('\t') && !field.contains('\n'),
+                    "locale {locale} field {field:?} must not contain tab or newline"
+                );
+            }
+            let toggle = s.toggle_entry("Ctrl+Alt+Shift+K".to_string());
+            assert_eq!(toggle.label, s.menu_toggle);
+            assert_eq!(toggle.format_win32_tab(), format!("{}\tCtrl+Alt+Shift+K", s.menu_toggle));
+            assert_eq!(toggle.format_paren(), format!("{} (Ctrl+Alt+Shift+K)", s.menu_toggle));
+
+            let unstick = s.unstick_entry("Ctrl+Alt+Shift+U".to_string());
+            assert_eq!(unstick.label, s.menu_unstick);
+            assert_eq!(unstick.format_win32_tab(), format!("{}\tCtrl+Alt+Shift+U", s.menu_unstick));
+            assert_eq!(unstick.format_paren(), format!("{} (Ctrl+Alt+Shift+U)", s.menu_unstick));
+        }
+    }
+
+    #[test]
+    fn test_16_tray_theme_parse_and_validation() {
+        use crate::types::TrayTheme;
+
+        let cfg_default = default_config();
+        assert_eq!(cfg_default.tray_theme, TrayTheme::Auto);
+
+        let cfg_omitted = CompiledConfig::from_toml_str("[general]\nlanguage = \"en\"\n").unwrap();
+        assert_eq!(cfg_omitted.tray_theme, TrayTheme::Auto);
+
+        for (raw, expected) in [
+            ("auto", TrayTheme::Auto),
+            ("DARK", TrayTheme::Dark),
+            ("  Light ", TrayTheme::Light),
+            ("native", TrayTheme::Native),
+        ] {
+            let toml = format!("[general]\ntray_theme = \"{raw}\"\n");
+            let cfg = CompiledConfig::from_toml_str(&toml).unwrap();
+            assert_eq!(cfg.tray_theme, expected);
+        }
+
+        let err = CompiledConfig::from_toml_str("[general]\nlanguage = \"en\"\ntray_theme = \"acrylic\"\n")
+            .unwrap_err();
+        assert_eq!(err.field.as_deref(), Some("general.tray_theme"));
+        assert_eq!(err.line, Some(3));
+        assert!(err.message.contains("tray_theme"));
     }
 }

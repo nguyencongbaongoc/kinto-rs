@@ -88,7 +88,7 @@
 
 ## 7. Linux-Specific Checks
 
-- [ ] Install via `packaging/linux/install.sh` (or `.deb`), verify `uinput` module, `/etc/udev/rules.d/99-kinto-rs.rules`, `input` group membership, and `systemctl --user enable --now kinto-rs.service` (runs as user, never root).
+- [ ] Install via `packaging/linux/install.sh` (or `.deb`), verify `uinput` module, `/etc/udev/rules.d/70-kinto-rs.rules`, `uaccess` / `input` group access, and `systemctl --user enable --now kinto-rs.service` (or `~/.config/autostart/kinto-rs.desktop` on non-systemd distros; runs as user, never root).
 - [ ] Confirm `kinto-rs` does not grab its own `kinto-rs virtual keyboard`, mice, or power buttons.
 - [ ] Plug/unplug a USB keyboard and verify hotplug detection.
 - [ ] Verify active window detection on X11 (`x11rb`), Sway (`SWAYSOCK`), and Hyprland (`HYPRLAND_INSTANCE_SIGNATURE`).

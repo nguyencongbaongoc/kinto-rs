@@ -96,9 +96,9 @@ cd kinto-rs
 ./install.sh
 ```
 
-`install.sh` checks your architecture, installs the binary to `/usr/local/bin/kinto-rs`, installs `99-kinto-rs.rules` (`/etc/udev/rules.d/`), `kinto-rs.conf` (`/etc/modules-load.d/`), `kinto-rs.service` (`systemd --user`), desktop entry and hicolor PNG icons, loads `uinput`, and adds your user to the `input` group. (Pass `--user` for a `~/.local/bin` install without `sudo`.)
+`install.sh` and `uninstall.sh` are strict POSIX `sh` scripts (supporting systemd and non-systemd distros such as Alpine, Void, and OpenRC, with no `bash`/`jq`/`python3` dependency). `install.sh` checks your architecture, installs the binary to `/usr/local/bin/kinto-rs`, deploys `70-kinto-rs.rules` (`/etc/udev/rules.d/`, using `TAG+="uaccess"` for immediate local-session access plus `GROUP="input"` fallback, and removing any legacy `99-kinto-rs.rules`), `kinto-rs.conf` (`/etc/modules-load.d/`), `kinto-rs.service` (`systemd --user`), desktop entry and hicolor PNG icons, loads `uinput`, and adds your user to the `input` group (via `usermod` or BusyBox `addgroup`). On non-systemd systems without `systemd --user`, it installs an XDG autostart entry at `~/.config/autostart/kinto-rs.desktop` and prints manual background launch instructions. (Pass `--user` for a `~/.local/bin` install without `sudo`/`doas`.)
 
-> If `install.sh` newly added your user to the `input` group, **log out and log back in** (or reboot) before starting the service.
+> On systemd-logind distros, `TAG+="uaccess"` grants immediate access without requiring a relogin. On non-systemd distros (or if `install.sh` newly added your user to the `input` group as fallback), **log out and log back in** (or reboot) before starting.
 
 ### Option 2 — Debian / Ubuntu / Mint / Pop!_OS (`.deb`)
 
@@ -147,10 +147,13 @@ ignore_external_injected = false
 switcher_idle_timeout_ms = 4000
 bypass_fullscreen = true
 on_remote_session = "keep"   # "keep" | "apple" | "passthrough"
+tray_theme = "auto"          # "auto" | "dark" | "light" | "native" (Windows-only; ignored on Linux)
 
 [mouse]
 enable_mouse_hook = false    # Lazy WH_MOUSE_LL on Windows (0 overhead when false)
 ```
+
+> **Windows tray menu theme (`general.tray_theme`)**: Renders a Direct2D software-drawn popup menu matching your selected theme (`"auto"` follows Windows light/dark mode, `"dark"`, `"light"`, or `"native"`). Respects Windows High Contrast mode and automatically falls back to native `TrackPopupMenuEx` if needed. Ignored silently on Linux.
 
 ### Default Global Hotkeys
 
@@ -163,7 +166,7 @@ enable_mouse_hook = false    # Lazy WH_MOUSE_LL on Windows (0 overhead when fals
 ### Hot Language Switching
 
 Switch between **English**, **Tiếng Việt**, and **简体中文** anytime via:
-- Tray menu: **Language / 语言 / Ngôn ngữ**
+- Tray menu: **Language (EN)** (labeled **Ngôn ngữ (VI)** / **语言 (ZH)** when switched)
 - CLI: `kinto-rs --lang vi` (or `en`, `zh-cn`)
 - Editing `general.language` in `config.toml`
 

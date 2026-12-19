@@ -92,9 +92,9 @@ cd kinto-rs
 ./install.sh
 ```
 
-Script sẽ kiểm tra `uname -m`, cài binary vào `/usr/local/bin/kinto-rs`, cài rule `99-kinto-rs.rules` (`/etc/udev/rules.d/`), `kinto-rs.conf` (`/etc/modules-load.d/`), `kinto-rs.service` (`systemd --user`), file `.desktop` và icon hicolor PNG, nạp module `uinput`, và thêm user vào nhóm `input`. (Thêm `--user` để cài vào `~/.local/bin` không cần `sudo`.)
+`install.sh` và `uninstall.sh` được viết theo chuẩn POSIX `sh` thuần (hỗ trợ cả distro dùng systemd lẫn non-systemd như Alpine, Void, OpenRC; không cần `bash`/`jq`/`python3`). Script kiểm tra `uname -m`, cài binary vào `/usr/local/bin/kinto-rs`, cài rule `70-kinto-rs.rules` (`/etc/udev/rules.d/`, dùng `TAG+="uaccess"` cấp quyền ngay trên phiên local kèm fallback `GROUP="input"`, đồng thời tự dọn rule cũ `99-kinto-rs.rules` nếu còn), `kinto-rs.conf` (`/etc/modules-load.d/`), `kinto-rs.service` (`systemd --user`), file `.desktop` và icon hicolor PNG, nạp module `uinput`, và thêm user vào nhóm `input` (qua `usermod` hoặc `addgroup` của BusyBox). Trên hệ thống không có `systemd --user`, script cài file XDG autostart tại `~/.config/autostart/kinto-rs.desktop` và hướng dẫn chạy nền thủ công. (Thêm `--user` để cài vào `~/.local/bin` không cần `sudo`/`doas`.)
 
-> Nếu script vừa thêm bạn vào nhóm `input`, hãy **đăng xuất rồi đăng nhập lại** (hoặc khởi động lại máy) để quyền có hiệu lực.
+> Trên distro dùng `systemd-logind`, `TAG+="uaccess"` cấp quyền ngay mà không bắt buộc đăng xuất. Trên hệ thống non-systemd (hoặc nếu script vừa thêm bạn vào nhóm `input` làm fallback), hãy **đăng xuất rồi đăng nhập lại** (hoặc khởi động lại máy) trước khi chạy.
 
 ### Cách 2 — Gói `.deb` (Ubuntu / Debian / Mint / Pop!_OS)
 
@@ -143,10 +143,13 @@ ignore_external_injected = false
 switcher_idle_timeout_ms = 4000
 bypass_fullscreen = true
 on_remote_session = "keep"   # "keep" | "apple" | "passthrough"
+tray_theme = "auto"          # "auto" | "dark" | "light" | "native" (chỉ Windows; bỏ qua trên Linux)
 
 [mouse]
 enable_mouse_hook = false    # Mặc định tắt để không tốn CPU/thread
 ```
+
+> **Giao diện menu khay hệ thống Windows (`general.tray_theme`)**: Vẽ popup bằng Direct2D software theo theme (`"auto"` theo chế độ sáng/tối Windows, `"dark"`, `"light"`, hoặc `"native"`). Tôn trọng chế độ High Contrast của Windows và tự động fallback về `TrackPopupMenuEx` gốc nếu cần. Tùy chọn này được bỏ qua lặng lẽ trên Linux.
 
 ### Phím tắt điều khiển mặc định
 
@@ -159,7 +162,7 @@ enable_mouse_hook = false    # Mặc định tắt để không tốn CPU/thread
 ### Đổi ngôn ngữ nóng
 
 Chuyển nhanh giữa **English**, **Tiếng Việt**, **简体中文** qua:
-- Menu Tray: **Language / 语言 / Ngôn ngữ**
+- Menu Tray: **Ngôn ngữ (VI)** (**Language (EN)** / **语言 (ZH)** tùy ngôn ngữ đang chọn)
 - CLI: `kinto-rs --lang vi` (hoặc `en`, `zh-cn`)
 - Sửa `general.language` trong `config.toml`
 

@@ -25,6 +25,7 @@ pub mod context;
 pub mod hook;
 pub mod ipc;
 pub mod mouse;
+pub mod popup;
 pub mod power;
 pub mod tray;
 

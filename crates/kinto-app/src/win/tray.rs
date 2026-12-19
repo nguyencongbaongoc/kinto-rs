@@ -5,11 +5,11 @@ use std::ffi::{c_void, OsStr};
 use std::os::windows::ffi::OsStrExt;
 use std::ptr::{null, null_mut};
 use std::rc::Rc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use kinto_core::i18n::Locale;
-use kinto_core::types::{AppCategory, EngineCommand, HotkeySpec, KeyboardProfile, ModMask};
+use kinto_core::types::{AppCategory, EngineCommand, HotkeySpec, KeyboardProfile, ModMask, TrayTheme};
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -29,12 +29,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     MF_UNCHECKED, SM_CXSMICON, SM_CYSMICON, SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
     TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY,
     WM_LBUTTONUP, WM_NCCREATE, WM_NULL, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_RBUTTONUP,
-    WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_OVERLAPPED,
+    WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_OVERLAPPED,
 };
 
 use crate::config_common;
 use crate::logging;
 use crate::runtime::AppRuntime;
+use super::popup::{self, PopupHeader, PopupItem, PopupModel, StatusDot};
 use super::{
     autostart, post_to_hook, post_to_tray, power, WM_KINTO_COMMAND, WM_KINTO_CONFIG_ERROR,
     WM_KINTO_CONFIG_RELOADED, WM_KINTO_CONTEXT_SYNC, WM_KINTO_IPC_ACTION, WM_KINTO_STATE_CHANGED,
@@ -147,6 +148,8 @@ struct TrayState {
     hwnd: HWND,
     icon_added: bool,
 }
+
+static POPUP_FALLBACK_LOGGED: AtomicBool = AtomicBool::new(false);
 
 fn to_wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
@@ -390,7 +393,271 @@ fn cycle_profile(runtime: &AppRuntime) {
     post_to_tray(runtime, WM_KINTO_STATE_CHANGED, 0, 0);
 }
 
-fn build_and_track_menu(hwnd: HWND, runtime: &AppRuntime) -> u32 {
+fn build_popup_model(runtime: &AppRuntime) -> PopupModel {
+    let cfg = runtime.config.load();
+    let ctx = runtime.load_context();
+    let enabled = runtime.enabled.load(Ordering::Relaxed);
+    let eff_enabled = runtime.effective_enabled();
+    let profile = runtime.effective_profile();
+    let exe = current_app_exe(runtime);
+    let last_user_app = runtime
+        .last_user_app
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+    let locale = runtime.effective_locale();
+    let s = locale.strings();
+    let installed = autostart::is_installed();
+
+    let (dot, state_word) = if !eff_enabled {
+        (StatusDot::Warning, s.status_paused)
+    } else if ctx.category.is_bypass() {
+        (StatusDot::Warning, s.status_bypass)
+    } else if ctx.category == AppCategory::Terminal {
+        (StatusDot::ActiveTerminal, s.status_active)
+    } else if ctx.is_remote_session {
+        (StatusDot::Warning, s.status_active)
+    } else {
+        (StatusDot::ActiveGui, s.status_active)
+    };
+
+    let mut primary = format!(
+        "{state_word} · {} · {}",
+        ctx.category.as_str(),
+        profile.display_name()
+    );
+    if ctx.is_remote_session {
+        primary.push(' ');
+        primary.push_str(s.rdp_badge);
+    }
+    let secondary = if !exe.is_empty() {
+        exe
+    } else if let Some(ref last) = last_user_app {
+        last.clone()
+    } else {
+        s.status_no_active_app.to_string()
+    };
+
+    let toggle_entry = s.toggle_entry(cfg.hotkeys.toggle.format_display());
+    let unstick_entry = s.unstick_entry(cfg.hotkeys.unstick.format_display());
+
+    let app_item = match last_user_app {
+        Some(ref app_exe) => {
+            let explicit_ov = cfg.overrides.get(app_exe).copied();
+            let has_override = explicit_ov.is_some();
+            let already_terminal = matches!(explicit_ov, Some(AppCategory::Terminal))
+                || (!has_override && cfg.terminals.iter().any(|x| x == app_exe));
+            let already_bypass = matches!(
+                explicit_ov,
+                Some(AppCategory::Ignored | AppCategory::RemoteBypass | AppCategory::GameBypass)
+            ) || (!has_override
+                && (cfg.ignored.iter().any(|x| x == app_exe)
+                    || cfg.remote_bypass.iter().any(|x| x == app_exe)
+                    || cfg.game_bypass.iter().any(|x| x == app_exe)));
+
+            PopupItem::Submenu {
+                label: s.format_current_app(app_exe),
+                enabled: true,
+                items: vec![
+                    PopupItem::Action {
+                        id: CMD_OVERRIDE_TERMINAL,
+                        label: s.menu_add_to_terminals.to_string(),
+                        shortcut: None,
+                        checked: already_terminal,
+                        radio: false,
+                        enabled: !already_terminal,
+                        danger: false,
+                    },
+                    PopupItem::Action {
+                        id: CMD_OVERRIDE_IGNORED,
+                        label: s.menu_add_to_bypass.to_string(),
+                        shortcut: None,
+                        checked: already_bypass,
+                        radio: false,
+                        enabled: !already_bypass,
+                        danger: false,
+                    },
+                    PopupItem::Separator,
+                    PopupItem::Action {
+                        id: CMD_OVERRIDE_REMOVE,
+                        label: s.menu_remove_override.to_string(),
+                        shortcut: None,
+                        checked: false,
+                        radio: false,
+                        enabled: has_override,
+                        danger: false,
+                    },
+                ],
+            }
+        }
+        None => PopupItem::Action {
+            id: 0,
+            label: s.menu_current_app_none.to_string(),
+            shortcut: None,
+            checked: false,
+            radio: false,
+            enabled: false,
+            danger: false,
+        },
+    };
+
+    PopupModel {
+        header: PopupHeader {
+            dot,
+            primary,
+            secondary,
+        },
+        items: vec![
+            PopupItem::Action {
+                id: CMD_TOGGLE,
+                label: toggle_entry.label.to_string(),
+                shortcut: toggle_entry.shortcut,
+                checked: enabled,
+                radio: false,
+                enabled: true,
+                danger: false,
+            },
+            PopupItem::Action {
+                id: CMD_UNSTICK,
+                label: unstick_entry.label.to_string(),
+                shortcut: unstick_entry.shortcut,
+                checked: false,
+                radio: false,
+                enabled: true,
+                danger: false,
+            },
+            PopupItem::Submenu {
+                label: s.menu_physical_keyboard.to_string(),
+                enabled: true,
+                items: vec![
+                    PopupItem::Action {
+                        id: CMD_PROFILE_WINDOWS,
+                        label: s.menu_profile_windows.to_string(),
+                        shortcut: None,
+                        checked: profile == KeyboardProfile::Windows,
+                        radio: true,
+                        enabled: true,
+                        danger: false,
+                    },
+                    PopupItem::Action {
+                        id: CMD_PROFILE_APPLE,
+                        label: s.menu_profile_apple.to_string(),
+                        shortcut: None,
+                        checked: profile == KeyboardProfile::Apple,
+                        radio: true,
+                        enabled: true,
+                        danger: false,
+                    },
+                    PopupItem::Action {
+                        id: CMD_PROFILE_CHROMEBOOK,
+                        label: s.menu_profile_chromebook.to_string(),
+                        shortcut: None,
+                        checked: profile == KeyboardProfile::Chromebook,
+                        radio: true,
+                        enabled: true,
+                        danger: false,
+                    },
+                ],
+            },
+            PopupItem::Submenu {
+                label: s.menu_language.to_string(),
+                enabled: true,
+                items: vec![
+                    PopupItem::Action {
+                        id: CMD_LANG_EN,
+                        label: Locale::En.native_name().to_string(),
+                        shortcut: None,
+                        checked: locale == Locale::En,
+                        radio: true,
+                        enabled: true,
+                        danger: false,
+                    },
+                    PopupItem::Action {
+                        id: CMD_LANG_VI,
+                        label: Locale::Vi.native_name().to_string(),
+                        shortcut: None,
+                        checked: locale == Locale::Vi,
+                        radio: true,
+                        enabled: true,
+                        danger: false,
+                    },
+                    PopupItem::Action {
+                        id: CMD_LANG_ZH_CN,
+                        label: Locale::ZhCn.native_name().to_string(),
+                        shortcut: None,
+                        checked: locale == Locale::ZhCn,
+                        radio: true,
+                        enabled: true,
+                        danger: false,
+                    },
+                ],
+            },
+            PopupItem::Separator,
+            app_item,
+            PopupItem::Separator,
+            PopupItem::Action {
+                id: CMD_OPEN_CONFIG,
+                label: s.menu_open_config.to_string(),
+                shortcut: None,
+                checked: false,
+                radio: false,
+                enabled: true,
+                danger: false,
+            },
+            PopupItem::Action {
+                id: CMD_RELOAD_CONFIG,
+                label: s.menu_reload_config.to_string(),
+                shortcut: None,
+                checked: false,
+                radio: false,
+                enabled: true,
+                danger: false,
+            },
+            PopupItem::Action {
+                id: CMD_OPEN_LOG,
+                label: s.menu_open_log.to_string(),
+                shortcut: None,
+                checked: false,
+                radio: false,
+                enabled: true,
+                danger: false,
+            },
+            PopupItem::Separator,
+            PopupItem::Action {
+                id: CMD_AUTOSTART,
+                label: s.menu_autostart.to_string(),
+                shortcut: None,
+                checked: installed,
+                radio: false,
+                enabled: true,
+                danger: false,
+            },
+            PopupItem::Separator,
+            PopupItem::Action {
+                id: CMD_ABOUT,
+                label: s.menu_about.to_string(),
+                shortcut: None,
+                checked: false,
+                radio: false,
+                enabled: true,
+                danger: false,
+            },
+            PopupItem::Action {
+                id: CMD_EXIT,
+                label: s.menu_exit.to_string(),
+                shortcut: None,
+                checked: false,
+                radio: false,
+                enabled: true,
+                danger: true,
+            },
+        ],
+    }
+}
+
+/// Pure standard `TrackPopupMenuEx` menu (no owner-draw, no unofficial `uxtheme` hacks).
+/// Used when `general.tray_theme = "native"` or when Direct2D/DirectWrite initialization fails.
+fn build_and_track_native_menu(hwnd: HWND, runtime: &AppRuntime) -> u32 {
     let menu = unsafe { CreatePopupMenu() };
     if menu.is_null() {
         return 0;
@@ -411,32 +678,20 @@ fn build_and_track_menu(hwnd: HWND, runtime: &AppRuntime) -> u32 {
     let s = locale.strings();
     let installed = autostart::is_installed();
 
-    // 1. Disabled status header
-    let mut status = if !eff_enabled {
-        format!(
-            "⏸ {} [{} · {}]",
-            s.status_paused,
-            ctx.category.as_str(),
-            profile.display_name()
-        )
+    let state_word = if !eff_enabled {
+        s.status_paused
     } else if ctx.category.is_bypass() {
-        format!(
-            "● {} [{} · {}]",
-            s.status_bypass,
-            ctx.category.as_str(),
-            profile.display_name()
-        )
+        s.status_bypass
     } else {
-        format!(
-            "● {} [{} · {}]",
-            s.status_active,
-            ctx.category.as_str(),
-            profile.display_name()
-        )
+        s.status_active
     };
+    let mut status = format!(
+        "{state_word} · {} · {}",
+        ctx.category.as_str(),
+        profile.display_name()
+    );
     if !exe.is_empty() {
-        status.push_str(" · ");
-        status.push_str(&exe);
+        status.push_str(&format!(" ({exe})"));
     }
     if ctx.is_remote_session {
         status.push(' ');
@@ -447,8 +702,9 @@ fn build_and_track_menu(hwnd: HWND, runtime: &AppRuntime) -> u32 {
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
     }
 
-    // 2. Toggle & Unstick
-    let toggle_label = format!("{} ({})", s.menu_toggle, cfg.hotkeys.toggle.format_display());
+    let toggle_label = s
+        .toggle_entry(cfg.hotkeys.toggle.format_display())
+        .format_win32_tab();
     append_str(
         menu,
         MF_STRING | if enabled { MF_CHECKED } else { MF_UNCHECKED },
@@ -456,11 +712,9 @@ fn build_and_track_menu(hwnd: HWND, runtime: &AppRuntime) -> u32 {
         &toggle_label,
     );
 
-    let unstick_label = format!(
-        "{} ({})",
-        s.menu_unstick,
-        cfg.hotkeys.unstick.format_display()
-    );
+    let unstick_label = s
+        .unstick_entry(cfg.hotkeys.unstick.format_display())
+        .format_win32_tab();
     append_str(menu, MF_STRING, CMD_UNSTICK as usize, &unstick_label);
 
     // 3. Profile radio submenu
@@ -502,7 +756,7 @@ fn build_and_track_menu(hwnd: HWND, runtime: &AppRuntime) -> u32 {
         }
     }
 
-    // 3b. Language radio submenu
+    // 3b. Language radio submenu (single-script label avoids CJK font-fallback mismatch)
     let lang_menu = unsafe { CreatePopupMenu() };
     if !lang_menu.is_null() {
         append_str(lang_menu, MF_STRING, CMD_LANG_EN as usize, Locale::En.native_name());
@@ -529,46 +783,67 @@ fn build_and_track_menu(hwnd: HWND, runtime: &AppRuntime) -> u32 {
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
     }
 
-    // 4. Quick app overrides for last_user_app
+    // 4. Grouped "Current App (<exe>)" submenu (no repeated exe names)
     match last_user_app {
         Some(ref app_exe) => {
-            append_str(
-                menu,
-                MF_STRING,
-                CMD_OVERRIDE_TERMINAL as usize,
-                &s.format_add_terminal(app_exe),
-            );
-            append_str(
-                menu,
-                MF_STRING,
-                CMD_OVERRIDE_IGNORED as usize,
-                &s.format_add_bypass(app_exe),
-            );
-            append_str(
-                menu,
-                MF_STRING,
-                CMD_OVERRIDE_REMOVE as usize,
-                &s.format_remove_override(app_exe),
-            );
+            let app_menu = unsafe { CreatePopupMenu() };
+            if !app_menu.is_null() {
+                let explicit_ov = cfg.overrides.get(app_exe).copied();
+                let has_override = explicit_ov.is_some();
+                let already_terminal = matches!(explicit_ov, Some(AppCategory::Terminal))
+                    || (!has_override && cfg.terminals.iter().any(|x| x == app_exe));
+                let already_bypass = matches!(
+                    explicit_ov,
+                    Some(AppCategory::Ignored | AppCategory::RemoteBypass | AppCategory::GameBypass)
+                ) || (!has_override
+                    && (cfg.ignored.iter().any(|x| x == app_exe)
+                        || cfg.remote_bypass.iter().any(|x| x == app_exe)
+                        || cfg.game_bypass.iter().any(|x| x == app_exe)));
+
+                append_str(
+                    app_menu,
+                    MF_STRING
+                        | if already_terminal {
+                            MF_CHECKED | MF_GRAYED
+                        } else {
+                            MF_UNCHECKED
+                        },
+                    CMD_OVERRIDE_TERMINAL as usize,
+                    s.menu_add_to_terminals,
+                );
+                append_str(
+                    app_menu,
+                    MF_STRING
+                        | if already_bypass {
+                            MF_CHECKED | MF_GRAYED
+                        } else {
+                            MF_UNCHECKED
+                        },
+                    CMD_OVERRIDE_IGNORED as usize,
+                    s.menu_add_to_bypass,
+                );
+                unsafe {
+                    AppendMenuW(app_menu, MF_SEPARATOR, 0, null());
+                }
+                append_str(
+                    app_menu,
+                    MF_STRING | if has_override { 0 } else { MF_GRAYED },
+                    CMD_OVERRIDE_REMOVE as usize,
+                    s.menu_remove_override,
+                );
+
+                let submenu_label = to_wide(&s.format_current_app(app_exe));
+                unsafe {
+                    AppendMenuW(menu, MF_POPUP, app_menu as usize, submenu_label.as_ptr());
+                }
+            }
         }
         None => {
             append_str(
                 menu,
                 MF_STRING | MF_GRAYED,
-                CMD_OVERRIDE_TERMINAL as usize,
-                s.menu_add_terminal_disabled,
-            );
-            append_str(
-                menu,
-                MF_STRING | MF_GRAYED,
-                CMD_OVERRIDE_IGNORED as usize,
-                s.menu_add_bypass_disabled,
-            );
-            append_str(
-                menu,
-                MF_STRING | MF_GRAYED,
                 CMD_OVERRIDE_REMOVE as usize,
-                s.menu_remove_override_disabled,
+                s.menu_current_app_none,
             );
         }
     }
@@ -625,6 +900,27 @@ fn build_and_track_menu(hwnd: HWND, runtime: &AppRuntime) -> u32 {
     }
 
     cmd as u32
+}
+
+fn show_context_menu(hwnd: HWND, state_cell: &RefCell<TrayState>) -> u32 {
+    let runtime = state_cell.borrow().runtime.clone();
+    let theme = runtime.config.load().tray_theme;
+    if theme == TrayTheme::Native {
+        return build_and_track_native_menu(hwnd, &runtime);
+    }
+
+    let model = build_popup_model(&runtime);
+    match popup::show_tray_popup(hwnd as isize, &model, theme) {
+        Ok(cmd) => cmd,
+        Err(err) => {
+            if !POPUP_FALLBACK_LOGGED.swap(true, Ordering::Relaxed) {
+                logging::warn(&format!(
+                    "Direct2D tray popup unavailable ({err}); falling back to native TrackPopupMenuEx"
+                ));
+            }
+            build_and_track_native_menu(hwnd, &runtime)
+        }
+    }
 }
 
 fn handle_menu_command(hwnd: HWND, cmd: u32, state_cell: &RefCell<TrayState>) {
@@ -845,9 +1141,14 @@ unsafe extern "system" fn wnd_proc(
         WM_KINTO_TRAY => {
             let event = (lparam & 0xFFFF) as u32;
             if event == WM_RBUTTONUP || event == WM_LBUTTONUP {
-                let runtime = state_cell.borrow().runtime.clone();
-                let cmd = build_and_track_menu(hwnd, &runtime);
+                let cmd = show_context_menu(hwnd, state_cell);
                 handle_menu_command(hwnd, cmd, state_cell);
+            }
+            0
+        }
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
+            if let Ok(mut st) = state_cell.try_borrow_mut() {
+                add_or_update_tray_icon(&mut st, false);
             }
             0
         }

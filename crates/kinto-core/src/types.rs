@@ -731,6 +731,50 @@ impl RemoteSessionMode {
     }
 }
 
+/// System Tray popup theme preference on Windows (ignored silently on Linux).
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
+pub enum TrayTheme {
+    #[default]
+    Auto,
+    Dark,
+    Light,
+    Native,
+}
+
+impl TrayTheme {
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Dark => "dark",
+            Self::Light => "light",
+            Self::Native => "native",
+        }
+    }
+}
+
+impl FromStr for TrayTheme {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "dark" => Ok(Self::Dark),
+            "light" => Ok(Self::Light),
+            "native" => Ok(Self::Native),
+            other => Err(format!(
+                "invalid tray_theme '{other}' (expected: auto, dark, light, native)"
+            )),
+        }
+    }
+}
+
+impl fmt::Display for TrayTheme {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Incoming keyboard event from `WH_KEYBOARD_LL` (or unit tests).
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub struct KeyEvent {

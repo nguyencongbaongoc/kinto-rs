@@ -136,6 +136,15 @@ jobs:
           "$BIN" --lang zh-cn --help | head -n 3
           rm -f /tmp/kinto-ci-out.toml
 
+      - name: Validate POSIX shell scripts
+        run: |
+          sh -n packaging/linux/install.sh
+          sh -n packaging/linux/uninstall.sh
+          sh -n packaging/linux/build-deb.sh || true
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck -s sh packaging/linux/install.sh packaging/linux/uninstall.sh
+          fi
+
       - name: Package .tar.gz and .deb
         run: |
           VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/' || true)"
@@ -148,7 +157,7 @@ jobs:
           cp "$BIN" stage-tar/kinto-rs/kinto-rs
           cp packaging/linux/install.sh packaging/linux/uninstall.sh stage-tar/kinto-rs/
           chmod +x stage-tar/kinto-rs/install.sh stage-tar/kinto-rs/uninstall.sh stage-tar/kinto-rs/kinto-rs
-          cp packaging/linux/99-kinto-rs.rules packaging/linux/kinto-rs.conf packaging/linux/kinto-rs.service packaging/linux/kinto-rs.desktop stage-tar/kinto-rs/
+          cp packaging/linux/70-kinto-rs.rules packaging/linux/kinto-rs.conf packaging/linux/kinto-rs.service packaging/linux/kinto-rs.desktop stage-tar/kinto-rs/
           cp -r packaging/linux/icons stage-tar/kinto-rs/icons
           cp config/default.toml stage-tar/kinto-rs/default.toml
           cp LICENSE stage-tar/kinto-rs/LICENSE
@@ -177,20 +186,36 @@ jobs:
       - name: Install cross linker
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross binutils-aarch64-linux-gnu
 
       - name: Install Rust stable toolchain (aarch64)
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-unknown-linux-gnu
+          targets: aarch64-unknown-linux-musl,aarch64-unknown-linux-gnu
 
       - name: Cache Cargo registry and target
         uses: Swatinem/rust-cache@v2
 
-      - name: Build aarch64 release binary
-        env:
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-        run: cargo build --release --target aarch64-unknown-linux-gnu
+      - name: Build aarch64 release binary (musl preferred, gnu <= 2.35 fallback)
+        run: |
+          RUST_LLD="$(find "$(rustc --print sysroot)" -name rust-lld -type f 2>/dev/null | head -n 1 || true)"
+          if [ -n "$RUST_LLD" ] && CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$RUST_LLD" cargo build --release --target aarch64-unknown-linux-musl; then
+            echo "Built static aarch64-unknown-linux-musl binary."
+          else
+            echo "musl build unavailable or failed; falling back to aarch64-unknown-linux-gnu on ubuntu-22.04."
+            CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc cargo build --release --target aarch64-unknown-linux-gnu
+            BIN="target/aarch64-unknown-linux-gnu/release/kinto-rs"
+            MAX_GLIBC="$(aarch64-linux-gnu-objdump -T "$BIN" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1 || true)"
+            echo "Max required GLIBC symbol: ${MAX_GLIBC:-none}"
+            if [ -n "$MAX_GLIBC" ]; then
+              VER="${MAX_GLIBC#GLIBC_}"
+              HIGHEST="$(printf '%s\n2.35\n' "$VER" | sort -V | tail -n 1)"
+              if [ "$HIGHEST" != "2.35" ]; then
+                echo "Error: binary requires ${MAX_GLIBC} (> GLIBC_2.35)" >&2
+                exit 1
+              fi
+            fi
+          fi
 
   release:
     name: Publish GitHub Release

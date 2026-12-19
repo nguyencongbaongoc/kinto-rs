@@ -6,6 +6,10 @@
 # UI & CLI language: "en" (default), "vi" (Tiếng Việt), "zh-CN" (简体中文)
 language = "en"
 
+# Windows System Tray popup theme: "auto" (default), "dark", "light", or "native"
+# (Ignored silently on Linux, where the desktop environment styles the StatusNotifierItem menu.)
+tray_theme = "auto"
+
 # Physical keyboard layout:
 #   "windows"    - Standard Windows/PC keyboard (Ctrl/Win/Alt)
 #   "apple"      - Apple/Mac keyboard (Ctrl/Option/Command)
