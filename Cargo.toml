@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/kinto-core", "crates/kinto-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-only"
+repository = "https://github.com/nguyencongbaongoc/kinto-rs"
+description = "Standalone pure-Rust macOS-style shortcut remapper for Windows 10/11 & Linux, inspired by rbreaves/kinto"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

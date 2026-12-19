@@ -1,0 +1,231 @@
+# kinto-rs default configuration (macOS-style shortcuts on Windows & Linux)
+# Documentation: README.md (English) | README.vi.md (Tiếng Việt) | README.zh-CN.md (简体中文)
+# Full upstream parity audit: docs/kinto-audit.md
+
+[general]
+# UI & CLI language: "en" (default), "vi" (Tiếng Việt), "zh-CN" (简体中文)
+language = "en"
+
+# Physical keyboard layout:
+#   "windows"    - Standard Windows/PC keyboard (Ctrl/Win/Alt)
+#   "apple"      - Apple/Mac keyboard (Ctrl/Option/Command)
+#   "chromebook" - Chromebook keyboard
+profile = "windows"
+enabled = true
+
+# MUST be false for Parsec / Moonlight / RDP / Deskflow coming from a Mac.
+# Self-synthesized events are already tagged via KINTO_EXTRA_INFO (dwExtraInfo),
+# so keeping this false will NOT cause feedback loops.
+ignore_external_injected = false
+
+# Unassigned VK used on Windows to suppress Start Menu / menu-bar flash on bare Alt/Win release.
+# Ignored cleanly on Linux.
+menu_mask_vk = "0xE8"
+
+# Auto-release sticky Cmd+Tab / Alt+Tab modifier if key-up is lost (0 = disable).
+switcher_idle_timeout_ms = 4000
+
+# Automatically bypass remapping in fullscreen games/apps.
+bypass_fullscreen = true
+
+# Behavior when kinto-rs runs INSIDE a Windows Remote Desktop (RDP) session:
+#   "keep"        - Keep the active profile as-is
+#   "apple"       - Switch to "apple" profile (recommended for macOS -> Windows RDP)
+#   "passthrough" - Pass all keys straight through without remapping
+#
+# IMPORTANT for Mac -> Windows remote desktop (Parsec / Moonlight / RDP):
+#   When using profile = "apple" (or on_remote_session = "apple") on the Windows host,
+#   DISABLE "Map Command to Ctrl" / "Key Conversions" in your remote client
+#   (e.g. Parsec, Moonlight, Jump Desktop -> Preferences -> Keyboard)
+#   to avoid double remapping!
+on_remote_session = "keep"
+
+# Include a "paused/disabled" step when cycling profiles via hotkey.
+cycle_includes_paused = false
+
+[features]
+# macOS wordwise cursor/selection/delete navigation (Cmd+Arrows, Opt+Arrows, Cmd+BS, Opt+BS)
+wordwise = true
+# Emacs navigation outside terminals/remotes (Ctrl+A/E/F/B/N/P/D/K, Cmd+. -> Esc)
+emacs_keys = true
+# Window shortcuts (Cmd+Q, Cmd+M, Cmd+H, Cmd+F3 Show Desktop, etc.)
+window_shortcuts = true
+# Terminal copy/paste/tab remaps (Cmd+C/V/T/W, physical Ctrl -> LCtrl)
+terminal_shortcuts = true
+# File Explorer Finder-style shortcuts (Cmd+I/R/1-4/Up/Left/Right/[/]/Shift+O/Del, block Ctrl+D)
+finder_mods = true
+# Editor/IDE-specific remaps (VS Code, Cursor, Windsurf, Sublime Text, IntelliJ)
+editor_mods = true
+# Opt+Up/Down -> PgUp/PgDn outside editors
+page_nav_alt_arrows = true
+
+# EXTRA: Dedicated toggle for Cmd+[/] (Back/Forward) and Cmd+Shift+[/] (Prev/Next tab) in browsers
+mac_browser_nav = true
+
+# EXTRA: Ctrl+Left/Right -> Virtual Desktop, Ctrl+Up -> Task View (Gui/Browser only).
+# Disabled by default to avoid conflicting with VS Code, IntelliJ, Terminal, and browser tab switching.
+mac_desktop_gestures = false
+
+# EXTRA: Cmd+Space -> launcher_target
+mac_launcher_shortcut = true
+# e.g. "Ctrl+Esc" (Start Menu), "Alt+Space" (PowerToys Run / Flow Launcher / GNOME/KDE launcher)
+launcher_target = "Ctrl+Esc"
+
+# EXTRA: Cmd+Shift+3 -> PrintScreen, Cmd+Shift+4/5 -> Win+Shift+S
+mac_screenshot_shortcut = true
+
+[hotkeys]
+# Global control hotkeys
+toggle = "Ctrl+Alt+Shift+K"
+cycle_profile = "Ctrl+Alt+Shift+P"
+unstick = "Ctrl+Alt+Shift+U"
+
+[mouse]
+# EXTRA: Optional lazy WH_MOUSE_LL hook on Windows (0 CPU/thread overhead when false).
+# Prefer client remote settings, OS Settings, Registry FlipFlopWheel,
+# or Precision Touchpad driver before enabling this hook.
+enable_mouse_hook = false
+natural_scroll = true
+natural_hscroll = false
+cmd_scroll_zoom = true
+
+[apps]
+# Lowercase executable basenames on Windows (no directory paths) and WM_CLASS / binary names on Linux.
+
+terminals = [
+    # Windows
+    "ubuntu.exe",
+    "ubuntu2004.exe",
+    "conemu.exe",
+    "conemu64.exe",
+    "powershell.exe",
+    "windowsterminal.exe",
+    "hyper.exe",
+    "mintty.exe",
+    "cmd.exe",
+    "box.exe",
+    "terminus.exe",
+    "wt.exe",
+    "pwsh.exe",
+    "alacritty.exe",
+    "wezterm-gui.exe",
+    "kitty.exe",
+    # Linux
+    "gnome-terminal-server",
+    "gnome-terminal",
+    "konsole",
+    "kitty",
+    "alacritty",
+    "wezterm",
+    "wezterm-gui",
+    "org.wezfurlong.wezterm",
+    "foot",
+    "tilix",
+    "xfce4-terminal",
+    "xterm",
+    "urxvt",
+    "rxvt-unicode",
+    "ghostty",
+    "com.mitchellh.ghostty",
+    "terminator",
+    "st",
+    "hyper",
+    "tabby",
+    "rio",
+]
+
+editors = [
+    # Windows
+    "sublime_text.exe",
+    "vscodium.exe",
+    "code.exe",
+    "cursor.exe",
+    "windsurf.exe",
+    "devenv.exe",
+    "idea.exe",
+    "idea64.exe",
+    # Linux
+    "sublime_text",
+    "vscodium",
+    "codium",
+    "code",
+    "code-oss",
+    "cursor",
+    "windsurf",
+    "jetbrains-idea",
+    "jetbrains-idea-ce",
+]
+
+browsers = [
+    # Windows
+    "chrome.exe",
+    "opera.exe",
+    "firefox.exe",
+    "msedge.exe",
+    "brave.exe",
+    "vivaldi.exe",
+    "arc.exe",
+    # Linux
+    "google-chrome",
+    "chromium",
+    "chromium-browser",
+    "firefox",
+    "firefox-esr",
+    "brave-browser",
+    "microsoft-edge",
+    "vivaldi-stable",
+    "vivaldi",
+    "opera",
+    "librewolf",
+]
+
+remote_bypass = [
+    # Windows & shared
+    "virtualboxvm.exe",
+    "mstsc.exe",
+    "anydesk.exe",
+    "msrdc.exe",
+    "nxplayer.bin",
+    "vmconnect.exe",
+    "remotedesktopmanagerfree.exe",
+    "vncviewer.exe",
+    "parsecd.exe",
+    "parsec.exe",
+    "moonlight.exe",
+    "teamviewer.exe",
+    "rustdesk.exe",
+    "deskflow.exe",
+    "barrier.exe",
+    "synergy.exe",
+    # Linux
+    "remmina",
+    "xfreerdp",
+    "wlfreerdp",
+    "virtualboxvm",
+    "virt-viewer",
+    "anydesk",
+    "rustdesk",
+    "deskflow",
+    "moonlight",
+    "parsecd",
+]
+
+# Extra games/apps to bypass automatically
+game_bypass = []
+
+# Apps where kinto-rs is unconditionally ignored
+ignored = []
+
+[apps.overrides]
+# Per-app category overrides ("gui" | "terminal" | "editor" | "browser" | "remote_bypass" | "game_bypass" | "ignored")
+# Examples:
+# "custom-term.exe" = "terminal"
+# "photoshop.exe" = "ignored"
+
+# Declarative custom key remap rules (EXTRA):
+# [[custom_rules]]
+# profile = "any"          # "any" | "windows" | "apple" | "chromebook"
+# category = "gui"         # "any" | "gui" | "terminal" | "editor" | "browser"
+# from = "Cmd+Shift+P"
+# to = ["Ctrl+Shift+P"]
+# description = "Example custom rule"

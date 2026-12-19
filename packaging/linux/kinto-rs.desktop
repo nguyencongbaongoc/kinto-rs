@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=kinto-rs
+Comment=Mac-style shortcuts for Linux
+Exec=kinto-rs
+Icon=kinto-rs
+Terminal=false
+Categories=Utility;System;
+StartupNotify=false

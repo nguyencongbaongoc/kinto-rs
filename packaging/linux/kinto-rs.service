@@ -1,0 +1,14 @@
+[Unit]
+Description=kinto-rs - Mac-style shortcuts for Linux
+Documentation=https://github.com/nguyencongbaongoc/kinto-rs
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/kinto-rs
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

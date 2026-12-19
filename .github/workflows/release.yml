@@ -1,0 +1,217 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows x64 (static CRT)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run tests
+        run: cargo test --workspace
+
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Smoke test binary & stdout redirect
+        run: |
+          .\target\release\kinto-rs.exe --check
+          .\target\release\kinto-rs.exe --validate config\default.toml
+          .\target\release\kinto-rs.exe --lang vi --help | Select-Object -First 3
+          .\target\release\kinto-rs.exe --lang zh-cn --help | Select-Object -First 3
+          cmd /c ".\target\release\kinto-rs.exe --print-default-config > $env:TEMP\kinto-ci-out.toml"
+          $len = (Get-Item "$env:TEMP\kinto-ci-out.toml").Length
+          Write-Host "Redirected default config bytes: $len"
+          if ($len -lt 500) { throw "Redirected stdout was empty or truncated ($len bytes)" }
+          .\target\release\kinto-rs.exe --validate "$env:TEMP\kinto-ci-out.toml"
+          Remove-Item -Force "$env:TEMP\kinto-ci-out.toml"
+
+      - name: Verify PE subsystem & static CRT (dumpbin)
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = $null
+          if (Test-Path $vswhere) {
+            $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            if ($vsPath) {
+              $dumpbin = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Filter dumpbin.exe -Recurse -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -match "Hostx64\\x64" } | Select-Object -First 1 -ExpandProperty FullName
+            }
+          }
+          if ($dumpbin) {
+            $headers = & $dumpbin /headers ".\target\release\kinto-rs.exe"
+            $headers | Select-String -Pattern "subsystem|machine"
+            if (-not ($headers -match "Windows GUI")) { throw "Expected Windows GUI subsystem" }
+            $deps = & $dumpbin /dependents ".\target\release\kinto-rs.exe"
+            $deps
+            if ($deps -match "VCRUNTIME140|MSVCP140|api-ms-win-crt") {
+              throw "Binary unexpectedly depends on dynamic VC++ runtime DLLs"
+            }
+          } else {
+            Write-Warning "dumpbin.exe not found; skipping PE check"
+          }
+
+      - name: Stage Windows artifact
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item ".\target\release\kinto-rs.exe" "dist\kinto-rs-x86_64-pc-windows-msvc.exe"
+          Get-Item "dist\kinto-rs-x86_64-pc-windows-msvc.exe" | Select-Object Name, Length
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kinto-rs-windows-x64
+          path: dist/kinto-rs-x86_64-pc-windows-msvc.exe
+
+  build-linux:
+    name: Linux x86_64 (musl static preferred)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools binutils dpkg file tar
+
+      - name: Install Rust stable toolchain with musl target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+          components: clippy
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests (host glibc)
+        run: cargo test --workspace
+
+      - name: Run clippy (musl target)
+        run: cargo clippy --workspace --all-targets --target x86_64-unknown-linux-musl -- -D warnings
+
+      - name: Build release binary (musl static)
+        run: cargo build --release --target x86_64-unknown-linux-musl
+
+      - name: Verify binary linkage & smoke test
+        run: |
+          BIN="target/x86_64-unknown-linux-musl/release/kinto-rs"
+          ls -lh "$BIN"
+          file "$BIN"
+          ldd "$BIN" || true
+          "$BIN" --check
+          "$BIN" --validate config/default.toml
+          "$BIN" --print-default-config > /tmp/kinto-ci-out.toml
+          test -s /tmp/kinto-ci-out.toml
+          "$BIN" --validate /tmp/kinto-ci-out.toml
+          "$BIN" --lang vi --help | head -n 3
+          "$BIN" --lang zh-cn --help | head -n 3
+          rm -f /tmp/kinto-ci-out.toml
+
+      - name: Package .tar.gz and .deb
+        run: |
+          VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+          if [ -z "$VERSION" ]; then
+            VERSION="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
+          fi
+          echo "Packaging version: $VERSION"
+          BIN="target/x86_64-unknown-linux-musl/release/kinto-rs"
+          mkdir -p dist stage-tar/kinto-rs
+          cp "$BIN" stage-tar/kinto-rs/kinto-rs
+          cp packaging/linux/install.sh packaging/linux/uninstall.sh stage-tar/kinto-rs/
+          chmod +x stage-tar/kinto-rs/install.sh stage-tar/kinto-rs/uninstall.sh stage-tar/kinto-rs/kinto-rs
+          cp packaging/linux/99-kinto-rs.rules packaging/linux/kinto-rs.conf packaging/linux/kinto-rs.service packaging/linux/kinto-rs.desktop stage-tar/kinto-rs/
+          cp -r packaging/linux/icons stage-tar/kinto-rs/icons
+          cp config/default.toml stage-tar/kinto-rs/default.toml
+          cp LICENSE stage-tar/kinto-rs/LICENSE
+          tar -C stage-tar -czf dist/kinto-rs-x86_64-linux.tar.gz kinto-rs
+          rm -rf stage-tar
+          chmod +x packaging/linux/build-deb.sh
+          ./packaging/linux/build-deb.sh "$BIN" "$VERSION" amd64 dist
+          ls -lh dist/
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kinto-rs-linux-x64
+          path: |
+            dist/kinto-rs-x86_64-linux.tar.gz
+            dist/*.deb
+
+  build-linux-arm64:
+    name: Linux aarch64 (optional check)
+    runs-on: ubuntu-22.04
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install cross linker
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+
+      - name: Install Rust stable toolchain (aarch64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build aarch64 release binary
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+        run: cargo build --release --target aarch64-unknown-linux-gnu
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-files
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-files/*
+          generate_release_notes: true
